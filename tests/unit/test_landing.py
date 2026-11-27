@@ -60,3 +60,23 @@ def test_ledger_round_trip(tmp_path):
     landing.append_ledger(tmp_path, {"run_id": 1, "outcome": "accepted"})
     landing.append_ledger(tmp_path, {"run_id": 2, "outcome": "rejected"})
     assert [e["run_id"] for e in landing.read_ledger(tmp_path)] == [1, 2]
+
+
+def test_duplicated_header_column_is_blocking(tmp_path):
+    folder = statement_example().write(tmp_path / "d")
+    path = folder / ORDERS.file_name
+    lines = path.read_text().splitlines()
+    path.write_text(
+        "\n".join([lines[0] + ",order_status"] + [ln + ",x" for ln in lines[1:]]) + "\n"
+    )
+    with pytest.raises(BlockingError, match="duplicated column") as exc:
+        landing.verify_inputs(folder)
+    assert exc.value.check == "required_columns"
+
+
+def test_torn_ledger_line_is_skipped_and_never_glued_to_the_next_entry(tmp_path):
+    landing.append_ledger(tmp_path, {"run_id": 1, "outcome": "accepted"})
+    with (tmp_path / landing.LEDGER).open("a") as fh:
+        fh.write('{"run_id": 2, "outc')  # process killed mid-write
+    landing.append_ledger(tmp_path, {"run_id": 3, "outcome": "accepted"})
+    assert [e["run_id"] for e in landing.read_ledger(tmp_path)] == [1, 3]

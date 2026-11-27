@@ -15,6 +15,7 @@ Order of operations per entity (all on raw text columns):
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
@@ -23,6 +24,7 @@ import polars as pl
 from olist_pipeline.quality.rules import (
     CASCADED,
     CONFLICTING_DUPLICATE,
+    DECIMAL_RE,
     EXACT_DUPLICATE,
     NULL_KEY,
     ORPHAN,
@@ -99,13 +101,18 @@ def _key_part(col: str) -> pl.Expr:
 
 def _business_key_expr(spec: EntitySpec) -> pl.Expr:
     raw = [pl.col(c) for c in spec.key]
-    any_missing = pl.any_horizontal(p.is_null() | (p == "") for p in raw)
+    # blank parts count as missing; the key separator inside a part would make keys ambiguous
+    any_missing = pl.any_horizontal(
+        p.is_null() | (p.str.strip_chars() == "") | p.str.contains(KEY_SEPARATOR, literal=True)
+        for p in raw
+    )
     joined = pl.concat_str([_key_part(c) for c in spec.key], separator=KEY_SEPARATOR)
     return pl.when(any_missing).then(None).otherwise(joined).alias("_business_key")
 
 
 def _to_decimal(value: str | None) -> Decimal | None:
-    if value is None:
+    # Same grammar as the validator: Python's Decimal alone accepts "1e3", "1_000", " 10 ", ...
+    if value is None or not re.fullmatch(DECIMAL_RE, value):
         return None
     try:
         number = Decimal(value)

@@ -198,3 +198,63 @@ def test_out_of_range_product_attribute_is_a_warning_and_stored_as_null():
     warn = {c.rule: c.failed_rows for c in result.checks if c.severity == "warn"}
     assert warn["invalid_numeric_attribute"] == 1
     assert conform(PRODUCTS, result.valid).get_column("product_weight_g").to_list() == [None]
+
+
+# --- adversarial review: validation must match what PostgreSQL will accept ---------------
+
+
+def order(oid="o1", status="delivered", ts="2018-01-31 23:59:59"):
+    return {"order_id": oid, "customer_id": "c1", "order_status": status,
+            "order_purchase_timestamp": ts}  # fmt: skip
+
+
+def test_non_ascii_digits_are_not_money():
+    """polars' \\d is Unicode-aware: Arabic-Indic or full-width digits would crash ::numeric."""
+    rows = [payment(seq="1", value="١٠.٠٠"), payment(seq="2", value="１１.００")]
+    result = evaluate_entity(ORDER_PAYMENTS, frame(ORDER_PAYMENTS, rows), CTX, PARENTS)
+    assert result.rows_valid == 0
+    assert rules_hit(result) == ["invalid_payment_value"] * 2
+    assert result.quarantine.get_column("excluded_amount").to_list() == [None, None]
+
+
+def test_absurdly_long_amount_is_quarantined_not_a_crash():
+    rows = [item(item_id="1", price="9" * 20), item(item_id="2", price="1." + "0" * 20)]
+    result = evaluate_entity(ORDER_ITEMS, frame(ORDER_ITEMS, rows), CTX, PARENTS)
+    assert rules_hit(result) == ["invalid_price"] * 2
+
+
+def test_excluded_amount_uses_the_validator_grammar_not_python_decimal():
+    rows = [
+        payment(seq=str(i), value=v) for i, v in enumerate(["1e3", "1_000", " 10.00 ", "+5"], 1)
+    ]
+    result = evaluate_entity(ORDER_PAYMENTS, frame(ORDER_PAYMENTS, rows), CTX, PARENTS)
+    assert result.rows_valid == 0
+    assert set(result.quarantine.get_column("excluded_amount").to_list()) == {None}
+
+
+def test_missing_amount_is_invalid_but_not_negative():
+    result = evaluate_entity(ORDER_ITEMS, frame(ORDER_ITEMS, [item(price=None)]), CTX, PARENTS)
+    assert rules_hit(result) == ["invalid_price"]
+
+
+def test_leap_second_is_rejected_instead_of_rolling_into_the_next_month():
+    rows = [order("ok"), order("leap", ts="2018-01-31 23:59:60")]
+    result = evaluate_entity(ORDERS, frame(ORDERS, rows), CTX)
+    assert result.valid_keys == frozenset({"ok"})
+    assert rules_hit(result) == ["invalid_purchase_timestamp"]
+
+
+def test_blank_or_separator_keys_cannot_identify_a_row():
+    rows = [order(" "), order("a|b"), order("ok")]
+    result = evaluate_entity(ORDERS, frame(ORDERS, rows), CTX)
+    assert result.valid_keys == frozenset({"ok"})
+    assert rules_hit(result) == ["null_key", "null_key"]
+
+
+def test_blank_status_is_missing_and_unexpected_status_is_a_warning():
+    rows = [order("blank", status="  "), order("cap", status="Delivered"), order("ok")]
+    result = evaluate_entity(ORDERS, frame(ORDERS, rows), CTX)
+    assert result.valid_keys == frozenset({"cap", "ok"})
+    assert rules_hit(result) == ["missing_status"]
+    warn = {c.rule: c.failed_rows for c in result.checks if c.severity == "warn"}
+    assert warn["unknown_order_status"] == 1

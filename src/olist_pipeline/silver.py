@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from olist_pipeline.quality.rules import TIMESTAMP_FMT, canonical_int
+from olist_pipeline.quality.rules import TIMESTAMP_FMT, canonical_int, parse_ts
 from olist_pipeline.sources import EntitySpec
 
 UNKNOWN = "unknown"
@@ -21,12 +21,7 @@ def _int(col: str, alias: str | None = None) -> pl.Expr:
 
 def _ts(col: str) -> pl.Expr:
     """Naive timestamp as canonical text (R19: no timezone conversion), NULL if unparseable."""
-    return (
-        pl.col(col)
-        .str.strptime(pl.Datetime("us"), TIMESTAMP_FMT, strict=False)
-        .dt.strftime(TIMESTAMP_FMT)
-        .alias(col)
-    )
+    return parse_ts(col).dt.strftime(TIMESTAMP_FMT).alias(col)
 
 
 # silver column -> expression over the raw (text) columns, plus the SQL cast on insert.

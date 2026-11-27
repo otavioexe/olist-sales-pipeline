@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -19,7 +20,10 @@ from pathlib import Path
 import polars as pl
 
 from olist_pipeline.errors import BlockingError
+from olist_pipeline.logs import get_logger
 from olist_pipeline.sources import ENTITIES, EntitySpec
+
+log = get_logger("landing")
 
 MANIFEST = "manifest.json"
 LEDGER = "runs.jsonl"
@@ -55,6 +59,14 @@ def read_source(path: Path, spec: EntitySpec) -> pl.DataFrame:
         raise BlockingError(
             "readable_file", f"{path.name}: cannot be read as UTF-8 CSV ({exc})", spec.name
         ) from exc
+    duplicated = sorted({re.sub(r"_duplicated_\d+$", "", c) for c in frame.columns
+                         if re.search(r"_duplicated_\d+$", c)})  # fmt: skip
+    if duplicated:  # polars renames a repeated header; silently taking one of them is unsafe
+        raise BlockingError(
+            "required_columns",
+            f"{path.name}: duplicated column name(s) in the header ({', '.join(duplicated)})",
+            spec.name,
+        )
     missing = [c for c in spec.columns if c not in frame.columns]
     if missing:
         raise BlockingError(
@@ -128,7 +140,11 @@ def archive(source_dir: Path, landing_dir: Path) -> Delivery:
 def append_ledger(landing_dir: Path, entry: dict[str, object]) -> None:
     """Append-only record of run outcomes; replay re-applies the accepted ones in order."""
     landing_dir.mkdir(parents=True, exist_ok=True)
-    with (landing_dir / LEDGER).open("a", encoding="utf-8") as fh:
+    path = landing_dir / LEDGER
+    torn = path.is_file() and path.stat().st_size > 0 and not path.read_bytes().endswith(b"\n")
+    with path.open("a", encoding="utf-8") as fh:
+        if torn:  # a crash mid-write left a partial line: never glue the new entry onto it
+            fh.write("\n")
         fh.write(json.dumps(entry, sort_keys=True) + "\n")
         fh.flush()
         os.fsync(fh.fileno())  # durable before the caller moves on
@@ -138,4 +154,12 @@ def read_ledger(landing_dir: Path) -> list[dict[str, object]]:
     path = landing_dir / LEDGER
     if not path.is_file():
         return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    entries = []
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            entries.append(json.loads(line))
+        except json.JSONDecodeError:  # torn line from a crash mid-write: skip it, loudly
+            log.warning("ledger line skipped (not valid JSON)", extra={"line": number})
+    return entries

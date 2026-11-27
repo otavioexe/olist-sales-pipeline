@@ -24,10 +24,22 @@ import polars as pl
 
 Severity = Literal["blocking", "quarantine", "warn"]
 
-DECIMAL_RE = r"^-?\d+(\.\d+)?$"
-INTEGER_RE = r"^\d+$"
+# ASCII digits only: `\d` is Unicode-aware in polars (and Python), so "١٠" or "１０" would pass
+# validation and then fail the PostgreSQL cast. Lengths are bounded for the same reason.
+DECIMAL_RE = r"^-?[0-9]{1,15}(\.[0-9]{1,10})?$"
+INTEGER_RE = r"^[0-9]+$"
 INT4_MAX = 2_147_483_647  # silver integer columns are PostgreSQL `integer`
 TIMESTAMP_FMT = "%Y-%m-%d %H:%M:%S"
+ORDER_STATUSES = frozenset({"created", "approved", "invoiced", "processing", "shipped",
+                            "delivered", "canceled", "unavailable"})  # fmt: skip
+
+
+def parse_ts(col: str) -> pl.Expr:
+    """Naive timestamp, NULL when unparseable. A leap second (":60") is rejected instead of
+    being rolled into the next minute, which could move a purchase into the next month."""
+    leap_second = pl.col(col).str.contains(r":6[0-9](\.[0-9]*)?\s*$")
+    parsed = pl.col(col).str.strptime(pl.Datetime("us"), TIMESTAMP_FMT, strict=False)
+    return pl.when(leap_second).then(None).otherwise(parsed)
 
 
 def canonical_int(col: str) -> pl.Expr:
@@ -85,14 +97,15 @@ def _bad_decimal(col: str) -> Callable[[RuleContext], pl.Expr]:
 
 def _negative(col: str) -> Callable[[RuleContext], pl.Expr]:
     # "-0.00" is not negative; only a leading minus followed by a non-zero digit counts.
-    return lambda _: pl.col(col).str.contains(r"^-\d*\.?\d*[1-9]")
+    # A missing value is not "negative" (the invalid_* rule reports it).
+    return lambda _: pl.col(col).str.contains(r"^-[0-9]*\.?[0-9]*[1-9]").fill_null(False)
 
 
 def _too_many_decimals(*cols: str) -> Callable[[RuleContext], pl.Expr]:
     def build(_: RuleContext) -> pl.Expr:
         expr = pl.lit(False)
         for col in cols:
-            expr = expr | pl.col(col).str.contains(r"\.\d{3,}$").fill_null(False)
+            expr = expr | pl.col(col).str.contains(r"\.[0-9]{3,}$").fill_null(False)
         return expr
 
     return build
@@ -106,7 +119,7 @@ def _bad_integer(col: str, *, required: bool) -> Callable[[RuleContext], pl.Expr
 
 def _bad_timestamp(col: str, *, required: bool) -> Callable[[RuleContext], pl.Expr]:
     def build(_: RuleContext) -> pl.Expr:
-        parsed = pl.col(col).str.strptime(pl.Datetime("us"), TIMESTAMP_FMT, strict=False)
+        parsed = parse_ts(col)
         unparseable = pl.col(col).is_not_null() & parsed.is_null()
         return (pl.col(col).is_null() | unparseable) if required else unparseable
 
@@ -142,7 +155,13 @@ RULES: tuple[Rule, ...] = (
                        "product_height_cm", "product_width_cm"))),
     # orders
     Rule("orders", "missing_status", "quarantine",
-         "order_status is empty", lambda _: pl.col("order_status").is_null()),
+         "order_status is empty or blank",
+         lambda _: pl.col("order_status").str.strip_chars().fill_null("") == ""),
+    Rule("orders", "unknown_order_status", "warn",
+         "order_status is not one of Olist's 8 statuses (e.g. 'Delivered', 'delivered ') -> "
+         "kept as is; only the exact status 'delivered' counts in Q1/Q2",
+         lambda _: pl.col("order_status").is_not_null()
+         & ~pl.col("order_status").is_in(pl.Series(sorted(ORDER_STATUSES)).implode())),
     Rule("orders", "invalid_purchase_timestamp", "quarantine",
          "order_purchase_timestamp is missing or not 'YYYY-MM-DD HH:MM:SS'",
          _bad_timestamp("order_purchase_timestamp", required=True)),
@@ -201,7 +220,10 @@ RULES: tuple[Rule, ...] = (
 )  # fmt: skip
 
 # Structural rules evaluated by the engine itself (not simple row predicates).
-NULL_KEY = ("null_key", "business key is missing (row cannot be identified)")
+NULL_KEY = (
+    "null_key",
+    "business key is missing, blank or contains the reserved '|' separator (row cannot be identified)",
+)
 CONFLICTING_DUPLICATE = (
     "conflicting_duplicate_key",
     "same business key delivered more than once with different content",
