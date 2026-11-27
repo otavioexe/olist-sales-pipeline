@@ -49,3 +49,34 @@ def test_dashboard_failure_is_a_warning_not_a_failed_run(tmp_path, run, monkeypa
     report = run(statement_example().write(tmp_path / "d"), dashboard=True)
     assert report.status == "success"
     assert any("template exploded" in w for w in report.warnings)
+
+
+def test_unexpected_crash_before_commit_rejects_the_delivery_and_records_it(
+    tmp_path, run, monkeypatch, query, settings
+):
+    from olist_pipeline import gold
+    from olist_pipeline.landing import read_ledger
+
+    def boom(_conn, _run_id):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(gold, "rebuild", boom)
+    report = run(statement_example().write(tmp_path / "d"))
+    assert (report.status, report.outcome) == ("failed", "rejected")
+    assert "disk full" in report.error
+    assert query("SELECT status FROM meta.deliveries") == [("rejected",)]
+    assert query("SELECT count(*) FROM silver.orders") == [(0,)]  # Tx2 rolled back
+    assert read_ledger(settings.landing_dir)[-1]["outcome"] == "rejected"
+
+
+def test_run_refused_by_the_lock_is_still_recorded(tmp_path, run, db, query):
+    import psycopg
+
+    from olist_pipeline.runlog import RUN_LOCK_ID
+
+    with psycopg.connect(db, autocommit=True) as other:
+        other.execute("SELECT pg_advisory_lock(%s)", (RUN_LOCK_ID,))
+        report = run(statement_example().write(tmp_path / "d"))
+    assert report.status == "failed" and "in progress" in report.error
+    assert query("SELECT status, error FROM meta.pipeline_runs WHERE run_id = %s",
+                 (report.run_id,)) == [("failed", report.error)]  # fmt: skip

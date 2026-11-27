@@ -1,5 +1,5 @@
 """CDC demo: derive a new FULL delivery from an existing one with a few scripted changes,
-and print the expected effect on Q1-Q3 *before* running it (used in the video walkthrough).
+and print the expected effect on Q1 and Q3 *before* running it (used in the video walkthrough).
 
 Changes applied (deterministic: always the first eligible orders by id):
   1. up to 3 orders 'shipped' -> 'delivered'        (they start counting in Q1/Q2)

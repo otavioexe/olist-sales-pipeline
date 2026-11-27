@@ -129,7 +129,10 @@ def run_pipeline(settings: Settings, opts: RunOptions) -> RunReport:
     log_conn = connect(settings.database_url, autocommit=True)
     try:
         if not opts.lock_held:
-            _acquire_run_lock(log_conn)
+            try:
+                _acquire_run_lock(log_conn)
+            except ConcurrentRunError as exc:
+                return _refused_run(settings, opts, log_conn, exc)
         if opts.record_ledger:
             heal_ledger(settings, log_conn)
         run_id = runlog.start_run(
@@ -152,6 +155,10 @@ def run_pipeline(settings: Settings, opts: RunOptions) -> RunReport:
         except Exception as exc:
             report.status, report.error = "failed", f"{type(exc).__name__}: {exc}"
             log.error("run crashed", extra={"run_id": run_id, "trace": traceback.format_exc()})
+            if report.delivery_id and report.outcome is None:  # crashed before its commit
+                report.outcome = "rejected"
+                runlog.reject_delivery(log_conn, report.delivery_id)
+                _ledger(settings, opts, report)
         _finish(log_conn, report)
         # 7. dashboard is a convenience layer: failure is a warning, never a failed run (R20).
         #    Rendered after the run row is final, so the page shows this run as finished.
@@ -163,6 +170,21 @@ def run_pipeline(settings: Settings, opts: RunOptions) -> RunReport:
         if not opts.lock_held:
             log_conn.execute("SELECT pg_advisory_unlock_all()")
         log_conn.close()
+
+
+def _refused_run(
+    settings: Settings, opts: RunOptions, log_conn: psycopg.Connection, exc: ConcurrentRunError
+) -> RunReport:
+    """Another run holds the lock: record the refused run (the run log keeps every attempt)."""
+    run_id = runlog.start_run(
+        log_conn, opts.command, input_dir=str(opts.input_dir), forced=opts.force,
+        allow_mass_delete=opts.allow_mass_delete,
+    )  # fmt: skip
+    report = RunReport(run_id=run_id, status="failed", error=str(exc))
+    _finish(log_conn, report)
+    log.error("run refused", extra={"run_id": run_id, "reason": str(exc)})
+    _alert(settings, report)
+    return report
 
 
 def _acquire_run_lock(conn: psycopg.Connection) -> None:
@@ -248,6 +270,7 @@ def _execute(
                 (run_id, delivery.delivery_id),
             )
             conn.commit()
+            report.outcome = "accepted"  # from here on, a later failure never rejects it
         except BaseException:
             conn.rollback()
             merged.clear()  # nothing was applied: metrics must not report rolled-back changes
@@ -264,7 +287,6 @@ def _execute(
             for s in ENTITIES
         ]
         write_check_results(log_conn, run_id, blocking_passed)
-        report.outcome = "accepted"
         report.active_quarantine = conn.execute(
             "SELECT count(*) FROM quality.quarantine WHERE is_active"
         ).fetchone()[0]  # type: ignore[index]
