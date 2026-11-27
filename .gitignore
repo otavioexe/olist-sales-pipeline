@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+
+# Local configuration
+.env
+
+# Data (downloaded from Kaggle, never committed)
+data/raw/*
+!data/raw/.gitkeep
+data/landing/
+data/deliveries/
+
+# Generated artifacts (results/ IS committed on purpose)
+reports/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+.claude/
+
+# Local notes
+PENDENCIAS.md
+
+# challenge catalog (separate git repo, not part of the solution)
+desafios-tecnicos/
