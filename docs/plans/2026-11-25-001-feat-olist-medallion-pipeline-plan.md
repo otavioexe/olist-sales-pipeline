@@ -54,7 +54,7 @@ Carried from origin: no cloud, Spark/PyDeequ, Power BI or running orchestrator; 
 
 ### Relevant Code and Patterns
 
-- Greenfield repo. It has only `pyproject.toml` (Poetry, Python ≥3.13, empty deps), an empty package `src/alvorada_dev/` and `tests/__init__.py`. No existing patterns to follow. This plan establishes them.
+- Greenfield repo. It has only `pyproject.toml` (Poetry, Python ≥3.13, empty deps), an empty placeholder package and `tests/__init__.py`. No existing patterns to follow. This plan establishes them.
 - Local environment verified: Docker running, Poetry available, Python 3.13.
 
 ### Institutional Learnings
@@ -70,11 +70,15 @@ Carried from origin: no cloud, Spark/PyDeequ, Power BI or running orchestrator; 
 
 ## Key Technical Decisions
 
-- **Package renamed `alvorada_dev` → `olist_pipeline`** (user-confirmed). The Poetry project name is unchanged. A console script `olist-pipeline` is exposed.
+> Written before implementation. Where the build deviated (quality runs in memory before Tx2, the source hash is
+> md5 over a JSON array of the row, exports are fatal), the [Execution Notes](#execution-notes-2026-11-25) at the
+> end are authoritative.
+
+- **Package `olist_pipeline`** (replacing the empty placeholder package), Poetry project `olist-sales-pipeline`. A console script `olist-pipeline` is exposed.
 - **All CSV columns read as strings (no schema inference).** Floats never enter the pipeline. Money is validated as a decimal string by rule and cast to PostgreSQL `numeric` (unconstrained scale, so nothing is rounded silently). A rule flags values with more than 2 decimals. Timestamps are parsed as naive datetimes into `timestamp without time zone` (R19).
-- **In-house declarative quality engine** (user-confirmed). It works like PyDeequ's Check/Constraint: each rule = entity + name + severity + polars predicate + description. Three severities: `blocking` (abort before silver), `quarantine` (row excluded, recorded with reason), `warn` (counted and reported, row kept). An example of `warn`: an order whose customer is missing keeps the order for Q3 and its state becomes `unknown`.
-- **Python = cleaning, SQL = business** (user-confirmed). Python builds landing/bronze/silver. Versioned SQL files rebuild gold tables inside the run's silver transaction. The three question queries are thin, ordered selects over gold. Every business definition the panel audits sits in SQL.
-- **One merge engine for idempotency and CDC** (user-confirmed). Silver rows carry `_source_hash`, a stable hash of the source-row fields. Each run compares the delivery's *valid* rows with active silver rows by business key + `_source_hash` and applies insert / update / soft-delete. Silver stores the source hash, not transformed values, so this is equivalent to diffing against the last accepted delivery and produces no phantom changes (origin R15). Quarantined rows are absent from both sides, so they never reappear as changes.
+- **In-house declarative quality engine**. It works like PyDeequ's Check/Constraint: each rule = entity + name + severity + polars predicate + description. Three severities: `blocking` (abort before silver), `quarantine` (row excluded, recorded with reason), `warn` (counted and reported, row kept). An example of `warn`: an order whose customer is missing keeps the order for Q3 and its state becomes `unknown`.
+- **Python = cleaning, SQL = business**. Python builds landing/bronze/silver. Versioned SQL files rebuild gold tables inside the run's silver transaction. The three question queries are thin, ordered selects over gold. Every business definition the panel audits sits in SQL.
+- **One merge engine for idempotency and CDC**. Silver rows carry `_source_hash`, a stable hash of the source-row fields. Each run compares the delivery's *valid* rows with active silver rows by business key + `_source_hash` and applies insert / update / soft-delete. Silver stores the source hash, not transformed values, so this is equivalent to diffing against the last accepted delivery and produces no phantom changes (origin R15). Quarantined rows are absent from both sides, so they never reappear as changes.
 - **Stable row hashing.** md5 over a canonical string of source fields (fixed column order, explicit null marker, separator), never polars' built-in row hash, which is not stable across versions or processes. Line endings vanish at CSV parse, so content-identical files hash identically (AE4).
 - **Delivery identity.** `delivery_id` = sha256 over the sorted per-file sha256s. Landing path `data/landing/<UTC timestamp>_<delivery_id[:12]>/` holds the 5 files + `manifest.json`. A delivery whose `delivery_id` already exists is not re-archived.
 - **Transactions.** The run log is written on its own autocommit connection (`running` → `success`/`failed`), so failures are always recorded. **Tx1:** bronze partition replace for this delivery (delete-by-delivery + COPY), committed so a failed delivery stays queryable. **Tx2:** quality → silver merge → quarantine upsert → change trail → gold rebuild → mark delivery `accepted`, all-or-nothing (R11 "no partial effect on silver/gold"). Dashboard and exports run after Tx2 commits and are non-fatal (R20).
@@ -83,10 +87,10 @@ Carried from origin: no cloud, Spark/PyDeequ, Power BI or running orchestrator; 
 - **Mass-delete guard.** If soft-deletes for an entity exceed a share of its active rows (default 0.5, env `MASS_DELETE_THRESHOLD`, CLI override `--allow-mass-delete`), Tx2 aborts as blocking (AE6).
 - **Gold materialized as tables, fully rebuilt each run** inside Tx2, each row stamped `_built_by_run`. At ~100k orders a full rebuild takes milliseconds, keeps gold always consistent with silver, and avoids view-time recomputation for exports and the dashboard.
 - **Deterministic exports.** Each query has an explicit total ORDER BY. Decimals are formatted with 2 fixed places, UTF-8, `\n` line endings, written to `results/q{1,2,3}_*.csv` (R6).
-- **Tests on a dedicated PostgreSQL test database** (user-confirmed) in the same compose service (`olist_test`), and a `services: postgres` container in CI. A fixture drops/recreates the app schemas and applies migrations per test. A fixture builder writes small fictitious CSV deliveries to tmp dirs.
+- **Tests on a dedicated PostgreSQL test database** in the same compose service (`olist_test`), and a `services: postgres` container in CI. A fixture drops/recreates the app schemas and applies migrations per test. A fixture builder writes small fictitious CSV deliveries to tmp dirs.
 - **Schema migrations = ordered plain SQL files** applied by a tiny runner that records `meta.schema_migrations`. This avoids an Alembic dependency for a handful of DDL files.
 - **CLI with Typer**, structured JSON logging via stdlib, settings from env (`DATABASE_URL`, `TEST_DATABASE_URL`, `ALERT_WEBHOOK_URL`, `MASS_DELETE_THRESHOLD`) with `.env.example`. Webhook via stdlib `urllib` (no extra dependency).
-- **Dashboard: Jinja2 template + Plotly with inline JS** (user-confirmed). One offline, interactive HTML file at `reports/dashboard.html` (gitignored). A screenshot is committed under `docs/` for the README.
+- **Dashboard: Jinja2 template + Plotly with inline JS**. One offline, interactive HTML file at `reports/dashboard.html` (gitignored). A screenshot is committed under `docs/` for the README.
 - **Tooling:** ruff (lint + format), pytest, Makefile as the single entry point (`up`, `init`, `run`, `delta-demo`, `replay`, `dashboard`, `test`, `lint`, `down`).
 
 ---
@@ -96,7 +100,7 @@ Carried from origin: no cloud, Spark/PyDeequ, Power BI or running orchestrator; 
 ### Resolved During Planning
 
 - Delivery identification in landing → folder per delivery + manifest + `delivery_id` from file checksums (see Key Technical Decisions).
-- Validation library → in-house rule engine (user-confirmed).
+- Validation library → in-house rule engine.
 - Gold as views vs tables → rebuilt tables inside Tx2.
 - Transaction boundaries / "last accepted delivery" → Tx1 bronze, Tx2 silver+gold. `meta.deliveries.status` records accepted/rejected, and silver's `_source_hash` is the effective baseline.
 - Mass-delete threshold → 0.5 default, env-configurable, CLI override.
@@ -107,7 +111,7 @@ Carried from origin: no cloud, Spark/PyDeequ, Power BI or running orchestrator; 
 
 - Exact rule list and thresholds: finalized from U2 profiling counts.
 - Whether polars' `Decimal` dtype is needed at all, or validated strings → PostgreSQL `numeric` is enough: decide when writing U4. Strings are preferred.
-- Exact Plotly chart set and layout: settled in U10 (apply the `dataviz` skill).
+- Exact Plotly chart set and layout: settled in U10 (one series per chart, accessible palette, light/dark).
 - Whether replay should process all accepted deliveries in order or only the latest: start with all in order (exercises CDC), and check that outputs match AE9.
 
 ---
@@ -192,7 +196,7 @@ Run lifecycle: `running` → (blocking failure → `failed`, delivery `rejected`
 **Files:**
 - Modify: `pyproject.toml` (deps: polars, psycopg[binary], typer, jinja2, plotly; dev: pytest, ruff; console script; package rename)
 - Create: `src/olist_pipeline/__init__.py`, `config.py`, `logging.py`, `db.py`, `cli.py` (skeleton with `init-db`)
-- Delete: `src/alvorada_dev/`
+- Delete: the empty placeholder package
 - Create: `docker-compose.yml`, `Makefile`, `.env.example`, `.gitignore`, `data/raw/.gitkeep`
 - Create: `sql/migrations/001_schemas.sql` (landing metadata in `meta`; schemas `bronze`, `silver`, `quality`, `gold`, `meta`), `002_meta.sql` (pipeline_runs, run_entity_metrics, deliveries, change_log, schema_migrations), `003_bronze.sql`, `004_silver.sql` (typed tables, PKs per R9, `_source_hash`, `_is_deleted`, `_deleted_by_run`, `_last_changed_run`, `_delivery_id`), `005_quality.sql` (quarantine, check_results), `006_gold.sql`
 - Test: `tests/conftest.py`, `tests/integration/test_migrations.py`
@@ -486,7 +490,7 @@ Run lifecycle: `running` → (blocking failure → `failed`, delivery `rejected`
   - Q3: reasons breakdown + a top-N divergences table.
   - Quality: checks by severity, active quarantine by rule.
   - Run history: last N runs with status and counts.
-- Plotly JS inlined. Apply the `dataviz` skill when building charts.
+- Plotly JS inlined. One series per chart, with a validated accessible palette in light and dark mode.
 
 **Test scenarios:**
 - Integration: after a fictitious run, the HTML exists, is self-contained (no external `src`/`href` URLs), and contains the run id and the Q1 total.
@@ -629,7 +633,8 @@ The post-plan document review (coherence, feasibility, scope-guardian, adversari
 
 ### Final code review (2026-11-27)
 
-A high-effort `/code-review` of the finished code reported 10 findings; all were fixed with regression tests:
+A high-effort code review of the finished code reported 10 findings: nine code defects, all fixed with regression
+tests, and one repository-hygiene item (a local, untracked folder kept out of the repo):
 
 | # | Finding | Fix |
 |---|---|---|
@@ -642,7 +647,29 @@ A high-effort `/code-review` of the finished code reported 10 findings; all were
 | 7 | `replay` dropped schemas before taking the run lock | Lock held for the whole replay sequence |
 | 8 | Dashboard rendered before the run row was final (showed "running") | Rendered after `finish_run` |
 | 9 | Source text could close the dashboard's inline `<script>` | `<`, `>`, `&` escaped in the embedded JSON |
-| 10 | The local copy of the challenge catalog (its own `.git`) would become a broken gitlink | Gitignored |
 
-Verification at completion: 79 tests green (68 before the review), ruff clean; real data: 448,369 rows, rerun 0 changes, replay and CDC demo
+### Deep validation (2026-11-27)
+
+A clean clone of the published repository was run by following the README alone (fresh database volume): results
+byte-identical to the committed ones, every `make` target working, `git status` clean afterwards. Then two review
+passes ran in parallel: an adversarial one (crafted dirty deliveries against an isolated database) and a
+docs-versus-reality one (every number re-derived, every command and link exercised). Code findings, all fixed with
+regression tests:
+
+| Finding | Fix |
+|---|---|
+| `\d` is Unicode-aware: Arabic-Indic/full-width digits and 20-digit amounts passed validation, then crashed `::numeric` in Tx2 | ASCII-only, length-bounded `DECIMAL_RE`; `excluded_amount` parses with the same grammar (no `1e3`, `1_000`, `+5`) |
+| Unexpected (non-blocking) errors in Tx2 left the delivery `pending` and unrecorded in the ledger | Any error before the commit rejects the delivery and records it |
+| Leap second `23:59:60` rolled a purchase into the next month | Rejected by `parse_ts` (quarantine for the purchase date, NULL + warn elsewhere) |
+| Q3 `excluded_amount` summed item money and payment money; partial sums hid unparseable rows | Split into `excluded_paid` / `excluded_items_freight` (migration 007), NULL when a side is not fully parseable |
+| `negative_*` rules fired on missing values | A missing value is only `invalid_*` |
+| A run refused by the lock was not recorded and printed a traceback | Recorded as a `failed` run with the reason |
+| A torn ledger line broke replay and swallowed the next entry | Torn lines are skipped (logged) and never glued to the next entry |
+| Blank keys/status counted as present; unexpected status (`Delivered`) silently left Q1/Q2; `|` inside a key mislabelled CDC ops; a duplicated header column was silently resolved | Blank = missing, `unknown_order_status` warn rule, keys with `|` rejected, duplicated header is blocking |
+
+Doc fixes: 6,968 (not 6,967) orders with repeated item rows, repeat-buyer wording, price-vs-freight wording of the
+dedup figure, demo prints Q1 and Q3 (not Q2), change-log counts in the video script, engine size in ADR 0002,
+Tx2 failure semantics, module map, `poetry run` prefixes, a psql example for the parameterised lineage query.
+
+Verification at completion: 92 tests green (68 before the reviews), ruff clean; real data: 448,369 rows, rerun 0 changes, replay and CDC demo
 byte-exact, independent cross-check identical for Q1–Q3.

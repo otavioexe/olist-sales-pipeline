@@ -20,7 +20,7 @@ the solution would handle updates, recovery and growth. The data is about 450k r
 ## Alternatives considered
 - **ELT in SQL / dbt**: very good for this shape. It was not chosen because the challenge explicitly asks for a
   Python pipeline, and Python keeps parsing and quality rules unit-testable without a database. dbt is the natural
-  next step for the gold layer (see README, evolution).
+  next step for the gold layer (see README, Implemented vs proposed).
 - **pandas**: works, but polars gives strict typing, faster CSV reads, and a lazy API that can grow into
   out-of-core processing.
 - **Spark/Databricks**: unjustified at this volume. The same layer contracts map 1:1 to Delta tables if the

@@ -18,9 +18,9 @@
 - `poetry run olist-pipeline make-delta --out data/deliveries/demo_delta`. **Read the expectations out loud first**:
   3 shipped orders become delivered (+R$ 53.98 BA Mar/18, +R$ 52.99 BA Aug/18, +R$ 25.00 RJ Jan/18), one order removed
   (−R$ 239.90 SP Apr/17), one extra R$ 10.00 voucher → new `amount_mismatch`.
-- Run it: `olist-pipeline run --input data/deliveries/demo_delta` → exactly 7 changes.
+- Run it: `poetry run olist-pipeline run --input data/deliveries/demo_delta` → exactly 7 changes.
 - `diff` the Q1/Q3 CSVs against the previous ones and match each line with the stated expectation.
-- Show `meta.change_log` for the run (update ×3, delete, cascade_delete, insert).
+- Show `meta.change_log` for the run (update ×3, delete, cascade_delete ×2, insert, or `revive` if the demo ran before).
 - Show the guard: a truncated delivery is **blocked** (test `test_truncated_delivery_trips_the_mass_delete_guard`).
 - `make replay`: wipe the DB and rebuild from landing → identical results.
 - `make run` on the original files: CDC reverts the delta (revives).

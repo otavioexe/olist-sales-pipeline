@@ -11,8 +11,8 @@ date: 2026-11-25
 
 ## Evidence
 - No quantity column exists. `order_item_id` is a gapless 1..n sequence in every order (0 exceptions).
-- Of the 6,967 orders with repeated rows, 6,909 balance against payments when every row is counted, and **0** balance after dedup.
-- A content dedup removes R$ 847,719.70, of which R$ 822,074.67 is delivered sales (Q1).
+- Of the 6,968 orders with repeated rows (6,967 have payments), 6,909 balance against payments when every row is counted, and **0** balance after dedup.
+- A content dedup removes R$ 847,719.70 of price (R$ 1.04M with freight), of which R$ 822,074.67 is delivered sales (Q1).
 
 ## Solution
 The grain is `(order_id, order_item_id)`. Only *exact* duplicate rows, identified by the same `_source_hash` over

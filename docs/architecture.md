@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-    RAW[data/raw/*.csv<br/>5 Olist files] -->|verify: present, readable,<br/>columns, non-empty — BLOCKING| LAND[(landing/&lt;ts&gt;_&lt;id&gt;/<br/>files + manifest<br/>+ runs.jsonl ledger)]
+    RAW[data/raw/*.csv<br/>5 Olist files] -->|verify: present, readable,<br/>columns, non-empty — BLOCKING| LAND[(data/landing/<br/>&lt;ts&gt;_&lt;id&gt;/ files + manifest<br/>runs.jsonl ledger)]
     LAND -->|Tx1: replace delivery partition<br/>text + lineage + _source_hash| BRZ[(bronze.*)]
     BRZ --> QE{quality engine<br/>rules.py}
     QE -->|quarantine rules| QUA[(quality.quarantine<br/>current state)]
@@ -25,9 +25,10 @@ flowchart LR
 | 2. land | sha256 per file → `delivery_id`, archived once (atomic rename) | run `failed` |
 | 3. Tx1 bronze | delete + COPY this delivery's partition | rolled back, run `failed` |
 | 4. quality | rules per entity in dependency order (customers, products → orders → items, payments) | — (row-level only) |
-| 5. Tx2 | merge every entity → quarantine upsert → gold rebuild → delivery `accepted` | rolled back: silver/gold untouched, delivery `rejected` (unless already accepted), ledger records it |
+| 5. Tx2 | merge every entity → quarantine upsert → gold rebuild → delivery `accepted` | any error (mass-delete guard or unexpected): rolled back, silver/gold untouched, delivery `rejected` (unless accepted before), ledger records it |
 | 6. exports | `results/*.csv` (deterministic) | run `failed` (data stays committed, rerun regenerates) |
 | 7. dashboard | `reports/dashboard.html`, rendered after the run row is final | warning only (recorded on the run) |
+| lock busy | another run holds the advisory lock | the refused attempt is still recorded as a `failed` run |
 | always | before the run: missing ledger entry healed from `meta.deliveries`; after: run row finished, check results, per-entity metrics, alerts (log + optional webhook) | — |
 
 ## Code map
@@ -46,6 +47,8 @@ flowchart LR
 | `runlog.py` · `alerts.py` | run log · alert sinks |
 | `dashboard/` | static HTML |
 | `demo.py` | CDC demo delivery generator |
+| `cli.py` · `config.py` | Typer commands · settings from env / `.env` |
+| `db.py` · `logs.py` · `errors.py` | connections and migrations · JSON logging · error types |
 
 ## Mapping to an orchestrator (not implemented)
 Each step above is a natural Airflow/Dagster task: `verify_and_land` → `load_bronze` → `quality_and_merge` (Tx2) →

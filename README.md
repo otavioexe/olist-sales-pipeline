@@ -9,6 +9,8 @@ and a run log. A small offline HTML dashboard sits on top as a convenience layer
 **Time spent:** _≈ TODO h_ (brainstorm/requirements, plan, implementation, tests, docs). See
 [Implemented vs proposed](#implemented-vs-proposed) for what goes beyond the suggested 4 hours.
 
+**Video walkthrough:** _link to be added_
+
 ![dashboard](docs/img/dashboard.png)
 
 ---
@@ -37,14 +39,14 @@ Requirements: **Docker**, **Python 3.13**, **[Poetry](https://python-poetry.org/
 ```bash
 cp .env.example .env        # local-only defaults (PostgreSQL on localhost:5433)
 make install                # poetry install
-make up                     # PostgreSQL 16 in Docker (creates databases olist + olist_test)
+make up                     # PostgreSQL 16 in Docker (creates olist + olist_test on a fresh volume)
 make init                   # apply migrations
 # put the 5 Olist CSVs in data/raw/  (next section)
 make run                    # landing -> bronze -> silver -> gold -> results/ + dashboard
-make test                   # 79 tests (unit + integration on the real PostgreSQL)
+make test                   # 92 tests (unit + integration on the real PostgreSQL)
 ```
 
-`make help` lists every target. The commands behind them are `poetry run olist-pipeline --help`.
+`make help` lists every target. The underlying CLI: `poetry run olist-pipeline --help`.
 
 ## Getting the data
 
@@ -70,12 +72,12 @@ If a file is missing, the run fails immediately with a message naming the file. 
 | Command | What it does |
 |---|---|
 | `make run` | Processes `data/raw/` as one delivery. Prints a per-entity table (read / duplicates / quarantined / cascaded / valid / inserted / updated / revived / deleted). |
-| `make rerun` | Same delivery, forced reprocess. **Expect 0 changes** and byte-identical `results/`. |
-| `make delta-demo` | Builds a CDC delivery from the last accepted one (3 status changes, 1 extra payment, 1 removed order), **prints the expected effect on Q1–Q3**, then runs it. |
+| `make rerun` | Same delivery again (`--force` only records intent: every run diffs fully). **Expect 0 changes** and byte-identical `results/`. |
+| `make delta-demo` | Builds a CDC delivery from the last accepted one (3 status changes, 1 extra payment, 1 removed order), **prints the expected effect on Q1 and Q3**, then runs it. |
 | `make replay` | Wipes every schema and rebuilds from the landing archive, re-applying the accepted deliveries in order. No download needed. |
 | `make dashboard` | Regenerates `reports/dashboard.html` (offline, opens in any browser). |
 | `make profile` | Data-quality profile of the raw files (the numbers in [docs/data-quality.md](docs/data-quality.md)). |
-| `olist-pipeline run --input <dir> [--allow-mass-delete]` | Runs any folder that holds the five files. |
+| `poetry run olist-pipeline run --input <dir> [--allow-mass-delete]` | Runs any folder that holds the five files. |
 
 A run on the full dataset (~450k rows) takes about 10 s on a laptop.
 
@@ -98,10 +100,12 @@ Other useful tables:
 - `meta.pipeline_runs`, `meta.run_entity_metrics`, `meta.change_log`: what each run did.
 - `quality.check_results` and `quality.quarantine`: rule outcomes and rows held back.
 - [`sql/queries/lineage_order.sql`](sql/queries/lineage_order.sql): everything about one order, traced to its bronze row and landing file.
+  It takes a parameter, so from psql:
+  `sed "s/%(order_id)s/'<order_id>'/g" sql/queries/lineage_order.sql | docker exec -i olist-postgres psql -U olist -d olist`.
 
 ## Tests
 
-`make test` runs 79 tests: unit tests on in-memory frames, and integration tests on a dedicated PostgreSQL
+`make test` runs 92 tests: unit tests on in-memory frames, and integration tests on a dedicated PostgreSQL
 database that is reset per test. Fixtures are **fictitious** deliveries built by `tests/builders.py`. CI
 (`.github/workflows/ci.yml`) runs lint plus the full suite against a PostgreSQL service on every push.
 
@@ -164,7 +168,8 @@ Full table with counts and treatments: **[docs/data-quality.md](docs/data-qualit
 - **1 delivered order has no payment.** Q3 reports it as `no_payment`.
 - **303 orders have a mismatch** above R$ 0.01, mostly installment interest (see decision 2).
 - **610 products have no category.** They get the label `unknown`, are kept in sales, and are ranked normally.
-- Smaller items, all kept and counted as warnings: 8 delivered orders without a delivery date, 3 `not_defined` payments, 2 payments with 0 installments, misspelled source columns.
+- Smaller items, all kept and counted as warnings: 8 delivered orders without a delivery date, 3 `not_defined` payments, 2 payments with 0 installments.
+- Two source columns are misspelled (`product_name_lenght`, `product_description_lenght`); silver renames them.
 
 ## Assumptions
 
@@ -181,10 +186,10 @@ Full table with counts and treatments: **[docs/data-quality.md](docs/data-qualit
 **1. "These item rows look duplicated. Should I deduplicate them?"**
 Profiling found 10,225 `order_items` rows that repeat another row's order, product, price and freight, differing
 only in `order_item_id`. The question was whether they were load duplicates or real units. The dataset has no
-quantity column, and `order_item_id` is a gapless 1..n sequence in every order. Most importantly, of the 6,967
-orders with repeated rows, **6,909 balance against their payments when every row is counted, and 0 balance after
+quantity column, and `order_item_id` is a gapless 1..n sequence in every order. Most importantly, of the 6,968
+orders with repeated rows (6,967 have payments), **6,909 balance against their payments when every row is counted, and 0 balance after
 deduplication**. So they are units. A content-based dedup (an easy default,
-and one an AI assistant might suggest) would remove **R$ 847,719.70**, of which R$ 822,074.67 is delivered sales,
+and one an AI assistant might suggest) would remove **R$ 847,719.70** of price (R$ 1.04M with freight), of which R$ 822,074.67 is delivered sales,
 and turn balanced orders into false Q3 mismatches. Decision: the silver grain is `(order_id, order_item_id)`, only
 *exact* duplicate rows (same source hash) are collapsed, and a unit test pins it.
 
@@ -199,9 +204,9 @@ Conclusion: the pipeline is right, and the data says something real. `payment_va
 interest (plus rounding on a few orders). These are reported as findings, not "fixed", and they are explained here
 and in the video.
 
-A third one came from the agent review of the requirements: **quarantining a bad row must not distort Q3.** If a
+**Also found in review: quarantine must not distort Q3.** It came from the agent review of the requirements: if a
 negative-price item were simply dropped, its order would show up as a false `amount_mismatch`, or as `no_items` if
-it was the only item. I added the `has_quarantined_rows` reason (with the excluded amount) and made "no payment /
+it was the only item. I added the `has_quarantined_rows` reason (with the excluded money per side, `excluded_paid` and `excluded_items_freight`) and made "no payment /
 no items" also look at quarantined rows. Tests cover the single-item and single-payment cases, a quarantined order
 row, and an orphan payment.
 
@@ -220,7 +225,7 @@ row, and an orphan payment.
 - CI;
 - docs and ADRs.
 
-Beyond the suggested 4 h scope (requested on purpose): CDC, replay, the dashboard, alerts and CI. The core (the
+Beyond the suggested 4 h scope (chosen on purpose): CDC, replay, the dashboard, alerts and CI. The core (the
 three correct answers, idempotent and quality-gated, with tests and README) was finished and verified before any
 of them was started.
 
@@ -275,11 +280,18 @@ I used Claude Code with the **compound-engineering** workflow. Every artefact is
 - I made export failures fatal, while dashboard failures stay non-fatal.
 - I removed a `--force` short-circuit that would have made the idempotency test meaningless.
 
-**Final code review.** A last high-effort review of the finished code found ten edge cases that the real data never
-triggers, and I fixed all of them, each with a regression test. Examples: an integer key too large for PostgreSQL's
-`integer` crashed the merge instead of being quarantined; `"01"` and `"1"` were different keys for the quality
-engine but the same primary key in silver; `"NaN"` was accepted as an amount; the Q2 tie-break depended on the
-server's collation; `replay` dropped schemas before taking the run lock.
+**Final review rounds.** After the build I ran a high-effort code review, a clean-clone run of the README, an
+adversarial pass that fed crafted dirty deliveries to the pipeline, and a check of every number in the docs. The
+real data never triggers what they found, but a next delivery could, so each code fix has a regression test.
+Examples:
+- the validator accepted values PostgreSQL then rejected inside the transaction: an integer key beyond `integer`,
+  Arabic-Indic or full-width digits (`\d` is Unicode-aware), a 20-digit price;
+- `"01"` and `"1"` were different keys for the quality engine but the same primary key in silver;
+- a leap second (`23:59:60`) rolled a purchase into the next month;
+- Q3's single `excluded_amount` added quarantined item money to quarantined payment money (now split per side);
+- the Q2 tie-break depended on the server's collation;
+- `replay` dropped schemas before taking the run lock, and a crash between commit and ledger append lost a
+  delivery from replay (the ledger is now healed from the database).
 
 **How I verified:**
 - tests written from the acceptance examples before the code (the statement's A/B/C example first);

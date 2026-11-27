@@ -113,7 +113,7 @@ The audience is a technical hiring panel. They will judge correctness of results
 The core is built and verified first. Extras are added in order only once the core is green, and an overrun cuts extras (downgraded to "proposed" in the README), never the core.
 
 - **Core (must be complete and verified):** R1–R12, R14, R16, R19, R21–R23, R25. This covers the three correct answers, the medallion layers, quality with quarantine, idempotency, run log, tests and README.
-- **Extras (user-confirmed, in build order):** R15 CDC → R17 lineage + R18 replay → R20 dashboard → R13 alerting → R24 CI → R26 supporting docs.
+- **Extras (in build order):** R15 CDC → R17 lineage + R18 replay → R20 dashboard → R13 alerting → R24 CI → R26 supporting docs.
 
 ---
 

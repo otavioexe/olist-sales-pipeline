@@ -24,9 +24,3 @@ reports/
 .idea/
 .vscode/
 .claude/
-
-# Local notes
-PENDENCIAS.md
-
-# challenge catalog (separate git repo, not part of the solution)
-desafios-tecnicos/

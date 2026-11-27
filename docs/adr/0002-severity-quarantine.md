@@ -22,7 +22,7 @@ deactivated. Q3 reads it, so quarantine never masks reconciliation (`has_quarant
 ## Alternatives considered
 - **pandera / Great Expectations**: both are good at validating schema and expectations. Neither gives this
   three-severity, row-level routing (with excluded amounts that feed Q3) without wrapping, and the in-house engine
-  is about 200 lines of tested code.
+  is about 500 lines of tested code (rules, engine, persistence).
 - **PyDeequ**: needs Spark (see ADR 0001).
 
 ## Consequences

@@ -1,5 +1,5 @@
 [project]
-name = "alvorada-dev"
+name = "olist-sales-pipeline"
 version = "0.1.0"
 description = "Olist sales pipeline: medallion ETL into PostgreSQL with payment reconciliation, snapshot CDC and data-quality gates (Case 10)."
 authors = [
