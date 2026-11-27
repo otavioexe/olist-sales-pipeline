@@ -9,11 +9,13 @@
 --     quarantined DID register a payment -> it is reported as has_quarantined_rows;
 --   * orders whose own row is quarantined, and orders referenced only by orphan rows, are
 --     still reported (they are not in silver);
---   * a source row failing several rules is counted once (DISTINCT source row).
+--   * a source row failing several rules is counted once (DISTINCT source row);
+--   * excluded money is reported per side (excluded_paid / excluded_items_freight), NULL when
+--     that side has no quarantined row or any of its amounts is unparseable.
 -- Reason precedence: no_payment > no_items > has_quarantined_rows > amount_mismatch.
 INSERT INTO gold.payment_reconciliation
     (order_id, order_status, total_paid, total_items_freight, difference,
-     quarantined_rows, excluded_amount, reason, _built_by_run)
+     quarantined_rows, excluded_paid, excluded_items_freight, reason, _built_by_run)
 WITH items AS (
     SELECT order_id, count(*) AS n, sum(price + freight_value) AS total
     FROM silver.order_items WHERE NOT _is_deleted GROUP BY order_id
@@ -32,7 +34,12 @@ quarantine AS (
            count(*)                                          AS n_rows,
            count(*) FILTER (WHERE entity = 'order_items')    AS n_items,
            count(*) FILTER (WHERE entity = 'order_payments') AS n_payments,
-           sum(excluded_amount)                              AS excluded_amount
+           CASE WHEN bool_and(excluded_amount IS NOT NULL) FILTER (WHERE entity = 'order_payments')
+                THEN sum(excluded_amount) FILTER (WHERE entity = 'order_payments')
+           END                                               AS excluded_paid,
+           CASE WHEN bool_and(excluded_amount IS NOT NULL) FILTER (WHERE entity = 'order_items')
+                THEN sum(excluded_amount) FILTER (WHERE entity = 'order_items')
+           END                                               AS excluded_items_freight
     FROM quarantined_rows
     GROUP BY order_ref
 ),
@@ -63,7 +70,8 @@ compared AS (
            coalesce(i.total, 0)                        AS total_items_freight,
            coalesce(p.total, 0) - coalesce(i.total, 0) AS difference,
            coalesce(q.n_rows, 0)                       AS quarantined_rows,
-           q.excluded_amount,
+           q.excluded_paid,
+           q.excluded_items_freight,
            CASE
                WHEN coalesce(p.n, 0) = 0 AND coalesce(q.n_payments, 0) = 0 THEN 'no_payment'
                WHEN coalesce(i.n, 0) = 0 AND coalesce(q.n_items, 0) = 0    THEN 'no_items'
@@ -76,6 +84,6 @@ compared AS (
     LEFT JOIN quarantine q USING (order_id)
 )
 SELECT order_id, order_status, total_paid, total_items_freight, difference,
-       quarantined_rows, excluded_amount, reason, %(run_id)s
+       quarantined_rows, excluded_paid, excluded_items_freight, reason, %(run_id)s
 FROM compared
 WHERE reason IS NOT NULL

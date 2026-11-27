@@ -97,7 +97,8 @@ def main(raw: Path, results: Path) -> int:
         )
         .filter(pl.col("reason").is_not_null())
         .with_columns((pl.col("total_paid") - pl.col("total_items_freight")).alias("difference"),
-                      pl.lit("0").alias("quarantined_rows"), pl.lit(None, pl.String).alias("excluded_amount"))
+                      pl.lit("0").alias("quarantined_rows"), pl.lit(None, pl.String).alias("excluded_paid"),
+                      pl.lit(None, pl.String).alias("excluded_items_freight"))
         .sort([pl.col("reason"), pl.col("difference").abs(), pl.col("order_id")],
               descending=[False, True, False])
     )  # fmt: skip

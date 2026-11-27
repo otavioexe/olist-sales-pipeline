@@ -7,6 +7,7 @@ SELECT order_id,
        round(difference, 2)          AS difference,
        reason,
        quarantined_rows,
-       round(excluded_amount, 2)     AS excluded_amount
+       round(excluded_paid, 2)          AS excluded_paid,
+       round(excluded_items_freight, 2) AS excluded_items_freight
 FROM gold.payment_reconciliation
 ORDER BY reason COLLATE "C", abs(difference) DESC, order_id COLLATE "C";
