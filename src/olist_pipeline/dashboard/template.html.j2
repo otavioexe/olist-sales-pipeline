@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Olist sales pipeline — dashboard</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-0: #f4f4f2; --surface-1: #fcfcfb; --border: #e3e2de;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #6f6e69;
+    --series-1: #2a78d6; --grid: #e9e8e4;
+    --good: #0a7a32; --warning: #9a6200; --critical: #c42b2b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-0: #111110; --surface-1: #1a1a19; --border: #2e2e2c;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #9d9c94;
+      --series-1: #3987e5; --grid: #2a2a28;
+      --good: #4cc27a; --warning: #e0a63a; --critical: #f07474;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-0: #111110; --surface-1: #1a1a19; --border: #2e2e2c;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #9d9c94;
+    --series-1: #3987e5; --grid: #2a2a28;
+    --good: #4cc27a; --warning: #e0a63a; --critical: #f07474;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh;
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 24px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+    flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 4px; }
+  .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 12px; }
+  .meta { color: var(--text-muted); font-size: 12px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; min-width: 0; }
+  .span-12 { grid-column: span 12; } .span-7 { grid-column: span 7; }
+  .span-5 { grid-column: span 5; } .span-6 { grid-column: span 6; }
+  @media (max-width: 1000px) { .span-7, .span-5, .span-6 { grid-column: span 12; } }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+  .kpi .label { color: var(--text-secondary); font-size: 12px; }
+  .kpi .value { font-size: 26px; font-weight: 600; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .kpi .hint { color: var(--text-muted); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-secondary); font-weight: 600; }
+  td.num, th.num { text-align: right; }
+  .status { white-space: nowrap; font-weight: 600; }
+  .status.pass, .status.success { color: var(--good); }
+  .status.warn { color: var(--warning); }
+  .status.fail, .status.failed { color: var(--critical); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .scroll { max-height: 360px; overflow: auto; }
+  details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
+  button.theme { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<header>
+  <div>
+    <h1>Olist sales pipeline</h1>
+    <div class="meta">Case 10 · medallion ETL into PostgreSQL · built from gold by run #{{ last_run }} · generated {{ generated_at }}</div>
+  </div>
+  <button class="theme" type="button" onclick="toggleTheme()">Toggle light / dark</button>
+</header>
+
+<section class="kpis" aria-label="Key figures">
+  {% for label, value, hint in kpis %}
+  <div class="card kpi"><div class="label">{{ label }}</div><div class="value">{{ value }}</div><div class="hint">{{ hint }}</div></div>
+  {% endfor %}
+</section>
+
+<div class="grid" style="margin-top:16px">
+  <section class="card span-7">
+    <h2>Q1 · Sales by purchase month</h2>
+    <p class="sub">Delivered orders, freight excluded. Use the menu to switch between all states and a single customer state.</p>
+    <div id="chart-sales" style="height:360px"></div>
+  </section>
+  <section class="card span-5">
+    <h2>Q2 · Top 10 categories</h2>
+    <p class="sub">Per purchase month (latest first). Ties broken by category name; missing category = “unknown”.</p>
+    <div id="chart-categories"></div>
+  </section>
+
+  <section class="card span-5">
+    <h2>Q3 · Reconciliation flags by reason</h2>
+    <p class="sub">One reason per order, by precedence: no_payment → no_items → has_quarantined_rows → amount_mismatch (|diff| &gt; R$ 0.01).</p>
+    <div id="chart-reasons"></div>
+  </section>
+  <section class="card span-7">
+    <h2>Q3 · Largest amount mismatches</h2>
+    <p class="sub">Top 15 <span class="mono">amount_mismatch</span> orders by |paid − (items + freight)|. Most are overpayments consistent with installment interest. Full list: <span class="mono">results/q3_payment_reconciliation.csv</span>.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Order</th><th>Status</th><th class="num">Paid</th><th class="num">Items + freight</th><th class="num">Difference</th><th>Reason</th></tr></thead>
+      <tbody>{% for oid, status, paid, due, diff, reason in divergences %}
+      <tr><td class="mono">{{ oid[:12] }}…</td><td>{{ status }}</td><td class="num">{{ paid|brl }}</td><td class="num">{{ due|brl }}</td><td class="num">{{ diff|brl }}</td><td>{{ reason }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+  </section>
+
+  <section class="card span-7">
+    <h2>Data quality · last successful run</h2>
+    <p class="sub">Blocking checks (all) and every rule that flagged rows. Quarantine rows are excluded from silver; warnings are kept and counted.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Status</th><th>Entity</th><th>Rule</th><th>Severity</th><th class="num">Rows</th><th>What it means</th></tr></thead>
+      <tbody>{% for entity, rule, severity, status, failed, total, description in checks %}
+      <tr><td class="status {{ status }}">{% if status == 'pass' %}✓ pass{% elif status == 'warn' %}⚠ warn{% else %}✕ fail{% endif %}</td>
+          <td>{{ entity }}</td><td class="mono">{{ rule }}</td><td>{{ severity }}</td>
+          <td class="num">{{ "{:,}".format(failed) }}</td><td>{{ description }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+  </section>
+  <section class="card span-5">
+    <h2>Active quarantine</h2>
+    <p class="sub">Current state (re-observed every run; resolved rows deactivate).</p>
+    <table>
+      <thead><tr><th>Entity</th><th>Rule</th><th class="num">Records</th></tr></thead>
+      <tbody>{% for entity, rule, n in quarantine %}
+      <tr><td>{{ entity }}</td><td class="mono">{{ rule }}</td><td class="num">{{ "{:,}".format(n) }}</td></tr>
+      {% else %}<tr><td colspan="3">No rows in quarantine.</td></tr>{% endfor %}</tbody>
+    </table>
+  </section>
+
+  <section class="card span-12">
+    <h2>Run history</h2>
+    <p class="sub">Every execution, including failed ones (run log is written outside the data transaction).</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Run</th><th>Command</th><th>Status</th><th>Started (UTC)</th><th class="num">Duration</th><th>Delivery</th><th>Outcome</th><th class="num">Rows read</th><th class="num">Inserted</th><th class="num">Updated</th><th class="num">Deleted</th><th>Error</th></tr></thead>
+      <tbody>{% for run_id, command, status, started, duration, outcome, delivery, read, ins, upd, dele, error in runs %}
+      <tr><td>#{{ run_id }}</td><td>{{ command }}</td>
+          <td class="status {{ status }}">{% if status == 'success' %}✓ success{% elif status == 'failed' %}✕ failed{% else %}… {{ status }}{% endif %}</td>
+          <td>{{ started.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+          <td class="num">{{ '%.1fs'|format(duration.total_seconds()) if duration else '' }}</td>
+          <td class="mono">{{ delivery or '' }}</td><td>{{ outcome or '' }}</td>
+          <td class="num">{{ "{:,}".format(read) }}</td><td class="num">{{ "{:,}".format(ins) }}</td>
+          <td class="num">{{ "{:,}".format(upd) }}</td><td class="num">{{ "{:,}".format(dele) }}</td>
+          <td>{{ error or '' }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+  </section>
+</div>
+</div>
+
+<script>{{ plotly_js | safe }}</script>
+<script>
+  const FIGURES = {{ figures_json | safe }};
+  const css = (name) => getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(name).trim();
+  function themed(fig) {
+    const ink = css('--text-secondary'), grid = css('--grid'), series = css('--series-1');
+    const layout = Object.assign({}, fig.layout, {
+      font: Object.assign({}, fig.layout.font, { color: ink }),
+      xaxis: Object.assign({ gridcolor: grid, zerolinecolor: grid, linecolor: grid }, fig.layout.xaxis || {}),
+      yaxis: Object.assign({ gridcolor: grid, zerolinecolor: grid, linecolor: grid }, fig.layout.yaxis || {}),
+    });
+    (layout.updatemenus || []).forEach(m => { m.bgcolor = css('--surface-1'); m.bordercolor = grid; m.font = { color: css('--text-primary') }; });
+    const data = fig.data.map(t => Object.assign({}, t, {
+      marker: Object.assign({}, t.marker, { color: series }),
+      line: t.line ? Object.assign({}, t.line, { color: series }) : undefined,
+      textfont: { color: css('--text-primary') },
+    }));
+    return { data, layout };
+  }
+  function draw() {
+    for (const [id, key] of [['chart-sales', 'sales'], ['chart-categories', 'categories'], ['chart-reasons', 'reasons']]) {
+      const { data, layout } = themed(FIGURES[key]);
+      Plotly.react(id, data, layout, { displaylogo: false, responsive: true });
+    }
+  }
+  function toggleTheme() {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+    draw();
+  }
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+  draw();
+</script>
+</body>
+</html>
