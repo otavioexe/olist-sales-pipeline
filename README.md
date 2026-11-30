@@ -10,8 +10,6 @@ and a run log. A small offline HTML dashboard sits on top as a convenience layer
 plan, implementation, tests, docs). See [How AI was used](#how-ai-was-used-and-how-i-verified-it) for the workflow
 and [Implemented vs proposed](#implemented-vs-proposed) for what goes beyond the core scope.
 
-**Video walkthrough:** _link to be added_
-
 ![dashboard](docs/img/dashboard.png)
 
 ---
