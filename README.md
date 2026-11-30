@@ -6,8 +6,9 @@
 and dirty data. That means idempotent loads, snapshot CDC, severity-based data quality with a quarantine, lineage,
 and a run log. A small offline HTML dashboard sits on top as a convenience layer.
 
-**Time spent:** _≈ TODO h_ (brainstorm/requirements, plan, implementation, tests, docs). See
-[Implemented vs proposed](#implemented-vs-proposed) for what goes beyond the suggested 4 hours.
+**Time spent:** ≈ 3.5 h, built with Claude Code and the compound-engineering workflow (brainstorm/requirements,
+plan, implementation, tests, docs). See [How AI was used](#how-ai-was-used-and-how-i-verified-it) for the workflow
+and [Implemented vs proposed](#implemented-vs-proposed) for what goes beyond the core scope.
 
 **Video walkthrough:** _link to be added_
 
@@ -225,7 +226,7 @@ row, and an orphan payment.
 - CI;
 - docs and ADRs.
 
-Beyond the suggested 4 h scope (chosen on purpose): CDC, replay, the dashboard, alerts and CI. The core (the
+Beyond the core scope (chosen on purpose): CDC, replay, the dashboard, alerts and CI. The core (the
 three correct answers, idempotent and quality-gated, with tests and README) was finished and verified before any
 of them was started.
 
