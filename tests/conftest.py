@@ -44,6 +44,7 @@ def settings(db: str, tmp_path: Path):
         mass_delete_threshold=0.5,
         mass_delete_min_rows=100,
         alert_webhook_url=None,
+        alert_smtp_host=None,
     )
 
 

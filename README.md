@@ -42,7 +42,7 @@ make up                     # PostgreSQL 16 in Docker (creates olist + olist_tes
 make init                   # apply migrations
 # put the 5 Olist CSVs in data/raw/  (next section)
 make run                    # landing -> bronze -> silver -> gold -> results/ + dashboard
-make test                   # 92 tests (unit + integration on the real PostgreSQL)
+make test                   # 94 tests (unit + integration on the real PostgreSQL)
 ```
 
 `make help` lists every target. The underlying CLI: `poetry run olist-pipeline --help`.
@@ -76,6 +76,7 @@ If a file is missing, the run fails immediately with a message naming the file. 
 | `make replay` | Wipes every schema and rebuilds from the landing archive, re-applying the accepted deliveries in order. No download needed. |
 | `make dashboard` | Regenerates `reports/dashboard.html` (offline, opens in any browser). |
 | `make profile` | Data-quality profile of the raw files (the numbers in [docs/data-quality.md](docs/data-quality.md)). |
+| `make alerts-demo` | Five alert scenarios (clean, dirty rows, truncated file, missing file, concurrent run) on the **test** database, through all three sinks: log, a local webhook, and email to a local [Mailpit](https://mailpit.axllent.org/) inbox at http://localhost:8025. |
 | `poetry run olist-pipeline run --input <dir> [--allow-mass-delete]` | Runs any folder that holds the five files. |
 
 A run on the full dataset (~450k rows) takes about 10 s on a laptop.
@@ -104,7 +105,7 @@ Other useful tables:
 
 ## Tests
 
-`make test` runs 92 tests: unit tests on in-memory frames, and integration tests on a dedicated PostgreSQL
+`make test` runs 94 tests: unit tests on in-memory frames, and integration tests on a dedicated PostgreSQL
 database that is reset per test. Fixtures are **fictitious** deliveries built by `tests/builders.py`. CI
 (`.github/workflows/ci.yml`) runs lint plus the full suite against a PostgreSQL service on every push.
 
@@ -138,7 +139,7 @@ Full diagram and lifecycle: [docs/architecture.md](docs/architecture.md). In sho
 4. **Quality** (in memory, polars): a rule registry with three severities (blocking / quarantine / warn). Child rows are judged by their parent order: valid, quarantined, gone (cascade) or never existed (orphan).
 5. **Tx2, all or nothing**: the **merge engine** diffs valid rows against silver by key + source hash (insert / update / revive / delete / cascade-delete, with a mass-delete guard), upserts the quarantine (current state), rebuilds gold from SQL, and marks the delivery accepted.
 6. **Exports** (deterministic CSVs) and the **dashboard** (non-fatal).
-7. The **run log** (autocommit connection + advisory lock) records every run, including failed ones, with per-entity counts and rule outcomes. Alerts go to the structured log, plus an optional webhook (`ALERT_WEBHOOK_URL`).
+7. The **run log** (autocommit connection + advisory lock) records every run, including failed ones, with per-entity counts and rule outcomes. Alerts go to the structured log, plus an optional webhook (`ALERT_WEBHOOK_URL`) and optional email (`ALERT_SMTP_HOST`).
 
 Decision records:
 - [ADR 0001 Python ETL + medallion](docs/adr/0001-python-etl-medallion.md)

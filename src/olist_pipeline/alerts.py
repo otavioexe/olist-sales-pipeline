@@ -1,8 +1,11 @@
-"""Lean alerting (R13): one small sink interface, two sinks.
+"""Lean alerting (R13): one small sink interface, three sinks.
 
 * LogSink     - always on: a structured `alert` log line (greppable, shippable to any log stack)
 * WebhookSink - only when ALERT_WEBHOOK_URL is set: POST a compact JSON summary (Slack/Teams
                 incoming webhooks, PagerDuty Events, a Logic App/Azure Function...).
+* EmailSink   - only when ALERT_SMTP_HOST is set: a plain-text email over SMTP. No TLS/auth:
+                it targets a local catcher (Mailpit, `make alerts-demo`); a real relay would
+                add STARTTLS and credentials.
 
 Alerts fire on a failed run and on active quarantine. A sink failure is logged and never
 fails the run.
@@ -11,8 +14,10 @@ fails the run.
 from __future__ import annotations
 
 import json
+import smtplib
 import urllib.request
 from dataclasses import asdict, dataclass, field
+from email.message import EmailMessage
 from typing import TYPE_CHECKING, Protocol
 
 from olist_pipeline.config import Settings
@@ -57,6 +62,37 @@ class WebhookSink:
             pass
 
 
+class EmailSink:
+    def __init__(self, host: str, port: int, sender: str, recipient: str,
+                 timeout: float = 5.0) -> None:  # fmt: skip
+        self.host, self.port, self.timeout = host, port, timeout
+        self.sender, self.recipient = sender, recipient
+
+    def send(self, alert: Alert) -> None:
+        message = EmailMessage()
+        message["Subject"] = f"[{alert.severity.upper()}] {alert.title}"
+        message["From"], message["To"] = self.sender, self.recipient
+        message.set_content(email_body(alert))
+        with smtplib.SMTP(self.host, self.port, timeout=self.timeout) as smtp:
+            smtp.send_message(message)
+
+
+def email_body(alert: Alert) -> str:
+    details = json.dumps(alert.details, indent=2, ensure_ascii=False, default=str)
+    return (
+        f"{alert.title}\n\n"
+        f"severity : {alert.severity}\n"
+        f"run      : #{alert.run_id} ({alert.status})\n"
+        f"delivery : {alert.delivery_id or '-'}\n\n"
+        f"details:\n{details}\n\n"
+        "Investigate:\n"
+        f"  SELECT * FROM meta.pipeline_runs WHERE run_id = {alert.run_id};\n"
+        f"  SELECT * FROM quality.check_results WHERE run_id = {alert.run_id} "
+        "AND status <> 'pass';\n"
+        "  SELECT entity, rule, business_key, payload FROM quality.quarantine WHERE is_active;\n"
+    )
+
+
 def build_alerts(report: RunReport) -> list[Alert]:
     alerts: list[Alert] = []
     if report.status == "failed":
@@ -77,6 +113,9 @@ def sinks_for(settings: Settings) -> list[AlertSink]:
     sinks: list[AlertSink] = [LogSink()]
     if settings.alert_webhook_url:
         sinks.append(WebhookSink(settings.alert_webhook_url))
+    if settings.alert_smtp_host:
+        sinks.append(EmailSink(settings.alert_smtp_host, settings.alert_smtp_port,
+                               settings.alert_email_from, settings.alert_email_to))  # fmt: skip
     return sinks
 
 

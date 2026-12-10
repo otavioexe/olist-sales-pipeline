@@ -50,6 +50,19 @@ class Settings:
     alert_webhook_url: str | None = field(
         default_factory=lambda: os.getenv("ALERT_WEBHOOK_URL") or None
     )
+    # Email alerts (off unless a host is set). Plain SMTP, meant for a local catcher (Mailpit).
+    alert_smtp_host: str | None = field(
+        default_factory=lambda: os.getenv("ALERT_SMTP_HOST") or None
+    )
+    alert_smtp_port: int = field(
+        default_factory=lambda: int(os.getenv("ALERT_SMTP_PORT") or "1025")
+    )
+    alert_email_from: str = field(
+        default_factory=lambda: os.getenv("ALERT_EMAIL_FROM") or "olist-pipeline@localhost"
+    )
+    alert_email_to: str = field(
+        default_factory=lambda: os.getenv("ALERT_EMAIL_TO") or "data-team@localhost"
+    )
 
 
 def get_settings(**overrides: object) -> Settings:

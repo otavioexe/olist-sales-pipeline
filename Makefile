@@ -4,7 +4,7 @@ PY    := poetry run
 CLI   := $(PY) olist-pipeline
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down init run rerun delta-demo replay export dashboard profile test test-unit lint fmt clean-db
+.PHONY: help install up down init run rerun delta-demo replay export dashboard profile alerts-demo test test-unit lint fmt clean-db
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS=":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -42,6 +42,11 @@ dashboard: ## Regenerate reports/dashboard.html
 
 profile: ## Profile the raw Olist files (prints data-quality tables)
 	$(PY) python scripts/profile_olist.py data/raw
+
+alerts-demo: ## Simulate alert scenarios (log + webhook + email to a local Mailpit inbox) on the test DB
+	docker compose --profile alerts up -d mailpit
+	$(PY) python scripts/alerts_demo.py
+	@echo "inbox: http://localhost:8025   (stop it with: docker compose --profile alerts stop mailpit)"
 
 test: ## Run the full test-suite (needs `make up`)
 	$(PY) pytest

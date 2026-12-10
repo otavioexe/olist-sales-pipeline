@@ -4,6 +4,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+from olist_pipeline import alerts as alerts_module
 from olist_pipeline.alerts import build_alerts, emit_run_alerts, sinks_for
 from olist_pipeline.config import get_settings
 from olist_pipeline.pipeline import RunReport
@@ -28,10 +29,43 @@ def test_failed_run_and_quarantine_produce_alerts():
     assert alerts[1].details == {"quarantined_rows_by_entity": {"order_items": 2}}
 
 
-def test_webhook_is_off_by_default():
-    assert [type(s).__name__ for s in sinks_for(get_settings(alert_webhook_url=None))] == [
-        "LogSink"
-    ]
+def test_webhook_and_email_are_off_by_default():
+    settings = get_settings(alert_webhook_url=None, alert_smtp_host=None)
+    assert [type(s).__name__ for s in sinks_for(settings)] == ["LogSink"]
+
+
+def test_email_is_sent_when_smtp_host_is_set(monkeypatch):
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            self.address = (host, port)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def send_message(self, message):
+            sent.append((self.address, message))
+
+    monkeypatch.setattr(alerts_module.smtplib, "SMTP", FakeSMTP)
+    settings = get_settings(alert_webhook_url=None, alert_smtp_host="mail.local",
+                            alert_smtp_port=2525, alert_email_to="team@example.test")  # fmt: skip
+    assert [type(s).__name__ for s in sinks_for(settings)] == ["LogSink", "EmailSink"]
+    assert emit_run_alerts(settings, report(status="failed", error="boom")) == 2
+    ((address, message),) = sent
+    assert address == ("mail.local", 2525)
+    assert message["To"] == "team@example.test"
+    assert message["Subject"] == "[CRITICAL] Olist pipeline run #7 failed"
+    assert "boom" in message.get_content() and "run_id = 7" in message.get_content()
+
+
+def test_unreachable_smtp_never_raises():
+    settings = get_settings(alert_webhook_url=None, alert_smtp_host="127.0.0.1",
+                            alert_smtp_port=9)  # fmt: skip
+    assert emit_run_alerts(settings, report(status="failed", error="x")) == 1  # log sink only
 
 
 def test_webhook_receives_json_summary():
@@ -49,12 +83,15 @@ def test_webhook_receives_json_summary():
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.handle_request, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/hook"
-    emit_run_alerts(get_settings(alert_webhook_url=url), report(status="failed", error="boom"))
+    settings = get_settings(alert_webhook_url=url, alert_smtp_host=None)
+    emit_run_alerts(settings, report(status="failed", error="boom"))
     server.server_close()
     assert received and received[0]["severity"] == "critical"
     assert received[0]["run_id"] == 7 and "boom" in json.dumps(received[0])
 
 
 def test_unreachable_webhook_never_raises():
-    settings = get_settings(alert_webhook_url="http://127.0.0.1:9/unreachable")
+    settings = get_settings(
+        alert_webhook_url="http://127.0.0.1:9/unreachable", alert_smtp_host=None
+    )
     assert emit_run_alerts(settings, report(status="failed", error="x")) == 1  # log sink only

@@ -17,5 +17,15 @@ services:
       timeout: 3s
       retries: 30
 
+  # Local email catcher for the alert demo (`make alerts-demo`): SMTP on 1025, inbox UI on 8025.
+  # In the "alerts" profile, so `make up` does not start it.
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: olist-mailpit
+    profiles: ["alerts"]
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
 volumes:
   olist-pgdata:
